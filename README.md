@@ -1,6 +1,8 @@
 # API Segura de Gestión de Tareas - ISW UNSAAC
-## Guía 4: Ingeniería de Software Seguro — Ejercicio Propuesto 1.2
-### Implementación de Autenticación Resistente a Ataques Comunes
+
+## Ingeniería de Software II — Universidad Nacional de San Antonio Abad del Cusco
+
+Proyecto académico que implementa una API REST de gestión de tareas con autenticación resistente a ataques comunes, controles de seguridad alineados al SSDLC y un plan de pruebas formal basado en ISTQB.
 
 ---
 
@@ -79,141 +81,213 @@ sequenceDiagram
 
 ---
 
-## 2. Controles de Seguridad Implementados (Guía 4 - Ejercicio 1.2)
+## 2. Controles de Seguridad Implementados
 
-1. **Hash Criptográfico Lento:** `bcrypt` con costo adaptativo de 12 rondas de salt para almacenamiento de contraseñas.
+1. **Hash Criptográfico Lento:** bcrypt con costo adaptativo de 12 rondas de salt.
 2. **Límite de Intentos y Bloqueo Temporal Progresivo:**
-   - Seguimiento independiente por **dirección IP** y por **nombre de usuario**.
-   - 3 a 4 intentos fallidos: **30 segundos** de bloqueo (`HTTP 429`).
-   - 5 o más intentos fallidos: **180 segundos (3 minutos)** de bloqueo (`HTTP 429`).
-3. **Mensajes Genéricos Anti-Enumeración:** Respuestas homogéneas (`401 Unauthorized: "Credenciales incorrectas"`) tanto para usuarios inexistentes como contraseñas erróneas.
-4. **Regeneración de Sesión:** Cada login exitoso genera un identificador de sesión único criptográfico (`jti = UUIDv4`).
-5. **Revocación de Sesión al Cambiar Contraseña:** Campo `token_version` por usuario. Al cambiar credenciales o hacer logout se incrementa el contador, invalidando de inmediato todos los JWT antiguos.
+   - Seguimiento independiente por dirección IP y por nombre de usuario.
+   - 3–4 intentos fallidos → bloqueo de 30 segundos (HTTP 429).
+   - 5 o más intentos fallidos → bloqueo de 180 segundos (HTTP 429).
+3. **Mensajes Genéricos Anti-Enumeración:** Respuesta homogénea 401 Unauthorized: "Credenciales incorrectas" para usuarios inexistentes y contraseñas erróneas.
+4. **Regeneración de Sesión:** Cada login exitoso genera un jti = UUIDv4.
+5. **Revocación de Sesión al Cambiar Contraseña:** Campo token_version por usuario; al cambiar credenciales se invalidan todos los JWT antiguos.
 6. **Restablecimiento de Contraseña Resistente:**
-   - Token aleatorio criptoseguro generado con `secrets.token_urlsafe(32)`.
-   - Almacenamiento protegido: en la base de datos se guarda únicamente el hash `SHA-256` del token.
-   - Expiración corta de 15 minutos.
-   - Invalidación automática de tokens previos.
-   - Token de un solo uso (`used = 1`).
-   - Registro en `audit.log` sin exponer el contenido del token.
+   - Token generado con secrets.token_urlsafe(32).
+   - Solo se almacena el hash SHA-256 del token.
+   - Expiración de 15 minutos, un solo uso e invalidación de tokens previos.
 7. **Control de Acceso Basado en Roles (RBAC):**
-   - **Estudiante:** Acceso exclusivo a sus tareas propias.
-   - **Docente:** Auditoría y visualización de todas las tareas.
-   - **Administrador:** Lectura, edición y eliminación de cualquier tarea.
+   - Estudiante: solo sus propias tareas.
+   - Docente: visualización de todas las tareas.
+   - Administrador: lectura, edición y eliminación global.
 8. **Protección Anti-IDOR y Anti-SQLi:**
-   - Verificación de propiedad en servidor (`owner_id == session.user_id`).
-   - Consultas con sentencias parametrizadas (*Prepared Statements* con marcadores `?`).
-9. **Cabeceras HTTP de Seguridad:** Inyección de `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `X-XSS-Protection: 1; mode=block`, `Referrer-Policy: strict-origin-when-cross-origin`.
+   - Verificación de propiedad en servidor owner_id == session.user_id).
+   - Consultas parametrizadas (prepared statements).
+9. **Cabeceras HTTP de Seguridad:** X-Content-Type-Options, X-Frame-Options, X-XSS-Protection, Referrer-Policy.
 
 ---
 
-## 3. Catálogo Completo de Endpoints
+## 3. Catálogo de Endpoints
 
 ### Autenticación y Gestión de Sesión
+
 | Método | Endpoint | Descripción | Control de Seguridad |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/auth/register` | Registro de usuario | Hash bcrypt (12 rondas) + complejidad estricta |
-| `POST` | `/auth/login` | Inicio de sesión (JWT) | Bloqueo progresivo por IP y cuenta + JTI único |
-| `POST` | `/auth/logout` | Cierre de sesión seguro | Revocación en servidor (`token_version + 1`) |
-| `POST` | `/auth/forgot-password` | Solicitud de restablecimiento | Token de un solo uso, expiración 15 min, anti-enumeración |
-| `POST` | `/auth/reset-password` | Confirmar nueva contraseña | Invalida token, actualiza hash y revoca sesiones previas |
+|--------|----------|-------------|----------------------|
+| POST | /auth/register | Registro de usuario | Hash bcrypt + complejidad |
+| POST | /auth/login | Inicio de sesión (JWT) | Bloqueo progresivo + JTI |
+| POST | /auth/logout | Cierre de sesión | Revocación token_version + 1) |
+| POST | /auth/forgot-password | Solicitud de restablecimiento | Token de un solo uso, 15 min |
+| POST | /auth/reset-password | Confirmar nueva contraseña | Invalida token y sesiones previas |
 
 ### Gestión de Tareas
+
 | Método | Endpoint | Descripción | Acceso |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/tasks` | Crear tarea | Requiere JWT |
-| `GET` | `/tasks` | Listar tareas con filtros | RBAC (Estudiante: propias / Docente y Admin: todas) |
-| `GET` | `/tasks/{id}` | Ver detalle de una tarea | Anti-IDOR (Dueño, Docente o Admin) |
-| `GET` | `/tasks/search?q=` | Búsqueda por título | Prepared Statements contra SQLi |
-| `PUT` | `/tasks/{id}` | Actualizar tarea | Anti-IDOR (Solo Dueño o Admin) |
-| `DELETE` | `/tasks/{id}` | Eliminar tarea | Anti-IDOR (Solo Dueño o Admin) |
-| `GET` | `/` | Servir frontend web SPA interactivo | Público |
+|--------|----------|-------------|--------|
+| POST | /tasks | Crear tarea | Requiere JWT |
+| GET | /tasks | Listar tareas | RBAC |
+| GET | /tasks/{id} | Detalle de tarea | Anti-IDOR |
+| GET | /tasks/search?q= | Búsqueda por título | Prepared statements |
+| PUT | /tasks/{id} | Actualizar tarea | Anti-IDOR |
+| DELETE | /tasks/{id} | Eliminar tarea | Anti-IDOR |
+| GET | / | Frontend SPA | Público |
 
 ---
 
-## 4. Actividad 3 — App Vulnerable (SAST)
+## 4. Estructura del Proyecto
 
-Archivo `apps/app_vulnerable.py`: aplicación Flask con vulnerabilidades intencionales para análisis estático (Pylint / Bandit):
-
-| Vulnerabilidad | CWE | Severidad | Descripción |
-| :--- | :--- | :--- | :--- |
-| SQL Injection | CWE-89 | Crítica | Concatenación directa de entrada del usuario en consulta SQL |
-| IDOR | CWE-639 | Crítica | No se verifica que el usuario sea propietario del recurso |
-| XSS Reflejado | CWE-79 | Alta | `render_template_string` sin sanitización permite ejecutar JavaScript |
-| SQL Injection (LIKE) | CWE-89 | Crítica | Concatenación directa del parámetro de búsqueda |
-
----
-
-## 5. Actividad 4 — App Segura (Refactorización)
-
-Archivo `apps/app_segura.py`: versión corregida con los siguientes controles:
-
-- **SQL Injection →** Consultas parametrizadas con marcadores `?`
-- **IDOR →** Validación de ownership en servidor, retorna HTTP 403 Forbidden
-- **XSS →** `markupsafe.escape()` para codificación de salida
-- **Contraseñas →** Hash con `bcrypt` (12 rondas) en lugar de texto plano
-- **Validación →** Longitud, tipo y valores permitidos en todas las entradas
-
-**Resultado Bandit:** 0 vulnerabilidades detectadas.
+```text
+PRACTICA-4-INGENIERIA-DE-SOFTWARE-II/
+├── src/
+│   └── main.py                 # API principal (FastAPI)
+├── tests/
+│   └── test_security.py        # Suite de 19 pruebas automatizadas
+├── apps/
+│   ├── app_vulnerable.py       # Versión intencionalmente vulnerable (SAST)
+│   └── app_segura.py           # Versión refactorizada
+├── docs/                       # Informes, capturas y diapositivas
+├── reportes/                   # Reportes HTML de pytest
+├── venv/                       # Entorno virtual
+├── requirements.txt
+└── README.md
+```
 
 ---
 
-## 6. Suite de Pruebas de Seguridad Automatizadas
+## 5. Actividad 3 — Pruebas Unitarias (pytest)
 
-Suite de **19 pruebas automatizadas** desarrolladas con `pytest` y `TestClient`:
+### Objetivo
+Diseñar e implementar una suite de pruebas unitarias y de seguridad sobre el módulo de autenticación y la API de tareas, incluyendo el **Problema Propuesto 01** (estructura de proyecto + pruebas del módulo login).
+
+### Suite automatizada (19 pruebas)
 
 ```bash
 python -m pytest tests/test_security.py -v
 ```
 
-| Prueba | Objetivo Verificado |
-| :--- | :--- |
-| `test_01_registro_y_login_seguro` | Registro con hash bcrypt, login válido y mitigación de enumeración |
-| `test_02_validacion_servidor_y_anti_mass_assignment` | Rechazo 422 ante campos no permitidos o estados inválidos |
-| `test_03_control_acceso_anti_idor` | Rechazo 403 Forbidden al editar o eliminar tarea ajena |
-| `test_04_prevencion_inyeccion_sql` | Neutralización de payloads SQLi en búsquedas |
-| `test_05_rbac_docente_y_administrador` | Privilegios de auditoría (docente) y edición global (admin) |
-| `test_06_ciclo_crud_completo_con_endpoint_id` | Ciclo completo crear, leer, editar, eliminar y 404 |
-| `test_07_fuerza_bruta_bloqueo_progresivo` | Activación de bloqueo temporal HTTP 429 |
-| `test_08_restablecimiento_contrasena_un_solo_uso` | Token de reset no puede reutilizarse (400) |
-| `test_09_revocacion_sesion_al_cambiar_contrasena` | Tokens JWT previos revocados (401) tras cambio de clave |
-| `test_10_sesion_expirada` | Rechazo 401 ante tokens JWT vencidos |
-| `test_11_campo_vacio_titulo` | Título vacío retorna 422 |
-| `test_12_campo_demasiado_largo` | Título > 120 caracteres retorna 422 |
-| `test_13_estado_invalido` | Estado no permitido retorna 422 |
-| `test_14_campo_extra_inyectado` | Campo extra (extra=forbid) retorna 422 |
-| `test_15_caracteres_especiales_y_unicode` | Payloads XSS/SQLi aceptados como texto, emojis y ñ |
-| `test_16_sin_token_autenticacion` | Sin token retorna 401/403 en todos los endpoints protegidos |
-| `test_17_busqueda_sqli_parametrizada` | Payloads SQLi en búsqueda no alteran la consulta |
-| `test_18_busqueda_cadena_larga` | Búsqueda > 50 caracteres retorna 422 |
-| `test_19_valores_nulos_en_body` | Valores null en campos requeridos retorna 422 |
+| Prueba | Objetivo |
+|--------|----------|
+| test_01 | Registro + login seguro + anti-enumeración |
+| test_02 | Validación de servidor y anti-mass assignment |
+| test_03 | Control de acceso anti-IDOR (403) |
+| test_04 | Prevención de inyección SQL |
+| test_05 | RBAC (docente y administrador) |
+| test_06 | Ciclo CRUD completo + 404 |
+| test_07 | Bloqueo progresivo por fuerza bruta (429) |
+| test_08 | Token de reset de un solo uso |
+| test_09 | Revocación de sesión al cambiar contraseña |
+| test_10 | Rechazo de token JWT expirado |
+| test_11test_19 | Validaciones de entrada, caracteres especiales, búsqueda segura, etc. |
 
-**Resultado:** 19 passed ✅
+**Resultado:** 19 passed.
+
+### Ejecutar solo pruebas de login + generar reporte HTML
+
+```bash
+python -m pytest tests/test_security.py -k "test_01 or test_07 or test_08 or test_09 or test_10" -v --html=reportes/reporte_login.html --self-contained-html
+```
 
 ---
 
-## 7. Instrucciones de Ejecución
+## 6. Actividad 4 — Pruebas de API con Postman
+
+### Objetivo
+Verificar las operaciones CRUD de la API y los escenarios de error mediante Postman, utilizando variables de entorno y tests automáticos.
+
+### Colección implementada
+- **Registrar Estudiante** → POST /auth/register
+- **Login** → POST /auth/login (guarda token)
+- **Crear / Listar / Consultar / Actualizar / Eliminar Tarea**
+- **Casos inválidos:** sin token (401/403), título vacío (422), ID inexistente (404)
+
+### Configuración recomendada
+- Environment: Entorno Local
+- Variable: baseUrl = http://127.0.0.1:8000
+- Header en solicitudes protegidas: Authorization: Bearer {{token}}
+
+### Orden de ejecución
+1. Registrar Estudiante  
+2. Login  
+3. Crear Tarea (guarda taskId)  
+4. Resto del CRUD  
+5. Casos inválidos  
+
+---
+
+## 7. Análisis Estático (SAST)
+
+| Archivo | Descripción |
+|---------|-------------|
+| apps/app_vulnerable.py | Versión con SQL Injection, IDOR y XSS intencionales |
+| apps/app_segura.py | Versión corregida (prepared statements, ownership, escape, bcrypt) |
 
 ```bash
-# 1. Instalar dependencias
-pip install -r requirements.txt
-
-# 2. Iniciar servidor local
-python -m uvicorn src.main:app --reload --port 8000
-
-# 3. Correr las 19 pruebas automatizadas
-python -m pytest tests/test_security.py -v
-
-# 3b. Correr únicamente pruebas de login y generar reporte HTML
-python -m pytest tests/test_security.py -m login -v --html=reportes/reporte_login.html --self-contained-html
-
-# 4. Análisis SAST de la app vulnerable
 pip install pylint bandit
-pylint apps/app_vulnerable.py
 bandit apps/app_vulnerable.py
 bandit apps/app_segura.py
 ```
 
-* **Frontend Web:** `http://127.0.0.1:8000`
-* **Swagger UI Docs:** `http://127.0.0.1:8000/docs`
-* **Demo en Render:** `https://practica-4-ingenieria-de-software-ii.onrender.com`
+**Resultado en app_segura:** 0 vulnerabilidades de severidad alta/crítica.
+
+---
+
+## 8. Plan de Pruebas basado en ISTQB (Tarea 5.1)
+
+Se elaboró un **Plan de Pruebas formal** alineado al estándar ISTQB Foundation Level, que documenta:
+
+- Alcance, objetivos y elementos a probar  
+- Características a probar y no a probar  
+- Estrategia, niveles y tipos de prueba  
+- Criterios de entrada, salida y suspensión  
+- Entorno, riesgos, cronograma y métricas  
+- Resumen de la suite pytest y de la colección Postman  
+
+El documento se encuentra en:  
+docs/Plan_de_Pruebas_ISTQB_API_Tareas.docx
+
+---
+
+## 9. Instrucciones de Ejecución
+
+```bash
+# 1. Crear y activar entorno virtual
+python -m venv venv
+
+# Windows:
+.\venv\Scripts\Activate.ps1
+
+# Linux / macOS:
+source venv/bin/activate
+
+# 2. Instalar dependencias
+pip install -r requirements.txt
+pip install pytest pytest-html
+
+# 3. Iniciar servidor local
+uvicorn src.main:app --reload --port 8000
+
+# 4. Ejecutar todas las pruebas automatizadas
+python -m pytest tests/test_security.py -v
+
+# 5. Ejecutar solo pruebas de login + reporte HTML
+python -m pytest tests/test_security.py -k "test_01 or test_07 or test_08 or test_09 or test_10" -v --html=reportes/reporte_login.html --self-contained-html
+
+# 6. Análisis SAST
+pip install pylint bandit
+bandit apps/app_vulnerable.py
+bandit apps/app_segura.py
+```
+
+### Enlaces útiles
+- **Frontend Web:** http://127.0.0.1:8000  
+- **Swagger UI:** http://127.0.0.1:8000/docs  
+- **Demo en Render:** https://practica-4-ingenieria-de-software-ii.onrender.com  
+
+---
+
+## 10. Equipo
+
+- Ninancuro Huarayo, Diego Shaid  
+- Luicho Quispe, Jhoel Alex  
+- Mamani Palomino, Augusto Fernando  
+- Huaracallo Arenas, Lino Zeynt
+- Huaman Quispe, Jose Alfredo
+
