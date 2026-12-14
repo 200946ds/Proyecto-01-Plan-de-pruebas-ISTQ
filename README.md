@@ -1,14 +1,34 @@
-# API Segura de Gestión de Tareas - ISW UNSAAC
+# 🔐 API Segura de Gestión de Tareas - ISW UNSAAC
 
-## Ingeniería de Software II — Universidad Nacional de San Antonio Abad del Cusco
+**Ingeniería de Software II — Universidad Nacional de San Antonio Abad del Cusco**
 
-Proyecto académico que implementa una API REST de gestión de tareas con autenticación resistente a ataques comunes, controles de seguridad alineados al SSDLC y un plan de pruebas formal basado en ISTQB.
+Proyecto académico que implementa una **API REST segura para la gestión de tareas**, con autenticación resistente a ataques comunes, controles de seguridad alineados al SSDLC y un plan de pruebas formal basado en ISTQB Foundation Level.
+
+**Tarea 5.1 - Proyecto 01**
 
 ---
 
-## 1. Diagramas de Flujo de Autenticación y Seguridad
+## 📌 1. Descripción del Proyecto
 
-### A. Flujo de Autenticación con Bloqueo Progresivo y Regeneración de Sesión
+El proyecto consiste en desarrollar una API REST utilizando **FastAPI y SQLite**, orientada a la gestión de tareas mediante autenticación basada en JWT y controles de seguridad.
+
+Se implementan mecanismos para proteger la aplicación frente a ataques como:
+
+- Fuerza bruta (Brute Force).
+- Enumeración de usuarios.
+- Inyección SQL (SQL Injection).
+- Acceso directo inseguro a objetos (IDOR).
+- Escalada de privilegios.
+- Manipulación de sesiones y tokens.
+- Acceso no autorizado a recursos.
+
+Además, se desarrolla una suite de pruebas automatizadas con `pytest`, pruebas de API con Postman y análisis estático de código (SAST).
+
+## 🛡️ 2. Arquitectura de Seguridad
+
+### 2.1. Flujo de autenticación con bloqueo progresivo y regeneración de sesión
+
+El sistema controla los intentos de inicio de sesión mediante restricciones por dirección IP y nombre de usuario.
 
 ```mermaid
 sequenceDiagram
@@ -19,28 +39,39 @@ sequenceDiagram
     participant DB as SQLite DB
     participant Log as audit.log
 
-    U->>W: POST /auth/login {username, password}
-    W->>W: Verificar bloqueo activo (IP y Usuario)
-    alt Bloqueo temporal activo (3 fallos=30s, 5 fallos=180s)
-        W-->>U: HTTP 429 Too Many Requests (Tiempo restante)
-        W->>Log: Registro de intento en bloqueo
+    U->>W: POST /auth/login
+    W->>W: Verificar bloqueo activo
+
+    alt Bloqueo temporal activo
+        W-->>U: HTTP 429 Too Many Requests
+        W->>Log: Registrar intento bloqueado
     else Sin bloqueo activo
         W->>API: Procesar credenciales
-        API->>DB: Consultar usuario y password_hash (bcrypt)
-        alt Credenciales inválidas o usuario no existe
+        API->>DB: Consultar usuario y password_hash
+
+        alt Credenciales inválidas
             API->>W: Registrar intento fallido
-            API->>Log: LOGIN FAIL {username, IP}
-            API-->>U: HTTP 401 Unauthorized ("Credenciales incorrectas")
+            API->>Log: LOGIN FAIL
+            API-->>U: HTTP 401 Unauthorized
         else Credenciales válidas
             API->>W: Limpiar historial de fallos
-            API->>API: Generar JWT con nuevo JTI (UUID) y token_version
-            API->>Log: LOGIN OK {username, IP}
-            API-->>U: HTTP 200 OK {access_token, role}
+            API->>API: Generar JWT + JTI + token_version
+            API->>Log: LOGIN OK
+            API-->>U: HTTP 200 OK + access_token
         end
     end
 ```
 
-### B. Flujo de Restablecimiento de Contraseña y Revocación de Sesión
+**Política de bloqueo progresivo:**
+
+| Intentos fallidos | Tiempo de bloqueo | Respuesta HTTP |
+|---|---|---|
+| 3 - 4 intentos | 30 segundos | 429 |
+| 5 o más intentos | 180 segundos | 429 |
+
+### 2.2. Restablecimiento de contraseña y revocación de sesiones
+
+El sistema implementa un mecanismo de recuperación de contraseña mediante tokens seguros de un solo uso.
 
 ```mermaid
 sequenceDiagram
@@ -50,244 +81,433 @@ sequenceDiagram
     participant DB as SQLite DB
     participant Log as audit.log
 
-    Note over U,API: 1. Solicitud de Restablecimiento
-    U->>API: POST /auth/forgot-password {username}
-    API->>DB: Invalidar tokens anteriores (used = 1)
-    API->>API: Generar token seguro (secrets.token_urlsafe)
-    API->>API: Calcular SHA-256(token)
-    API->>DB: Guardar token_hash con expiración corta (15 min)
-    API->>Log: PASSWORD_RESET_REQUEST {username, IP} (sin exponer token)
-    API-->>U: HTTP 200 OK ("Si la cuenta existe...", reset_token)
+    Note over U,API: 1. Solicitud de restablecimiento
 
-    Note over U,API: 2. Cambio de Contraseña y Revocación
-    U->>API: POST /auth/reset-password {token, new_password}
-    API->>API: Validar complejidad de contraseña (regex)
-    API->>DB: Buscar token_hash no usado (used = 0) y no expirado
-    alt Token inválido o ya utilizado
-        API-->>U: HTTP 400 Bad Request ("Token inválido o ya utilizado")
+    U->>API: POST /auth/forgot-password
+    API->>DB: Invalidar tokens anteriores
+    API->>API: Generar token seguro
+    API->>API: Calcular SHA-256(token)
+    API->>DB: Guardar hash y expiración de 15 min
+    API->>Log: PASSWORD_RESET_REQUEST
+    API-->>U: HTTP 200 OK
+
+    Note over U,API: 2. Cambio de contraseña
+
+    U->>API: POST /auth/reset-password
+    API->>API: Validar complejidad
+    API->>DB: Buscar token válido
+
+    alt Token inválido o utilizado
+        API-->>U: HTTP 400 Bad Request
     else Token válido
-        API->>API: Hashear nueva contraseña con bcrypt (12 rondas)
-        API->>DB: UPDATE users SET password_hash, token_version = token_version + 1
-        API->>DB: UPDATE password_reset_tokens SET used = 1
-        API->>Log: PASSWORD_RESET_SUCCESS {user_id, IP} (Sesiones revocadas)
-        API-->>U: HTTP 200 OK ("Contraseña restablecida. Sesiones revocadas.")
+        API->>API: Hashear contraseña con bcrypt
+        API->>DB: Actualizar password_hash
+        API->>DB: Incrementar token_version
+        API->>DB: Marcar token como utilizado
+        API->>Log: PASSWORD_RESET_SUCCESS
+        API-->>U: HTTP 200 OK
     end
 
-    Note over U,API: 3. Intento de uso de token JWT anterior
-    U->>API: GET /tasks con JWT emitido previo al cambio
-    API->>DB: Verificar token_version del JWT vs BD
-    API-->>U: HTTP 401 Unauthorized ("Sesión revocada debido a cambio de credenciales")
+    Note over U,API: 3. Revocación de sesiones anteriores
+
+    U->>API: GET /tasks con JWT anterior
+    API->>DB: Verificar token_version
+
+    API-->>U: HTTP 401 Unauthorized
 ```
 
----
+## 🔒 3. Controles de Seguridad Implementados
 
-## 2. Controles de Seguridad Implementados
+### 3.1. Protección de contraseñas
+- Hash criptográfico mediante **bcrypt**.
+- Factor de costo de 12 rondas.
+- Validación de complejidad de contraseñas.
 
-1. **Hash Criptográfico Lento:** bcrypt con costo adaptativo de 12 rondas de salt.
-2. **Límite de Intentos y Bloqueo Temporal Progresivo:**
-   - Seguimiento independiente por dirección IP y por nombre de usuario.
-   - 3–4 intentos fallidos → bloqueo de 30 segundos (HTTP 429).
-   - 5 o más intentos fallidos → bloqueo de 180 segundos (HTTP 429).
-3. **Mensajes Genéricos Anti-Enumeración:** Respuesta homogénea 401 Unauthorized: "Credenciales incorrectas" para usuarios inexistentes y contraseñas erróneas.
-4. **Regeneración de Sesión:** Cada login exitoso genera un jti = UUIDv4.
-5. **Revocación de Sesión al Cambiar Contraseña:** Campo token_version por usuario; al cambiar credenciales se invalidan todos los JWT antiguos.
-6. **Restablecimiento de Contraseña Resistente:**
-   - Token generado con secrets.token_urlsafe(32).
-   - Solo se almacena el hash SHA-256 del token.
-   - Expiración de 15 minutos, un solo uso e invalidación de tokens previos.
-7. **Control de Acceso Basado en Roles (RBAC):**
-   - Estudiante: solo sus propias tareas.
-   - Docente: visualización de todas las tareas.
-   - Administrador: lectura, edición y eliminación global.
-8. **Protección Anti-IDOR y Anti-SQLi:**
-   - Verificación de propiedad en servidor owner_id == session.user_id).
-   - Consultas parametrizadas (prepared statements).
-9. **Cabeceras HTTP de Seguridad:** X-Content-Type-Options, X-Frame-Options, X-XSS-Protection, Referrer-Policy.
+### 3.2. Protección contra fuerza bruta
+- Seguimiento independiente por IP y nombre de usuario.
+- Bloqueo temporal progresivo.
+- Respuestas HTTP 429 cuando se supera el límite permitido.
 
----
+### 3.3. Protección contra enumeración de usuarios
+- Mensajes genéricos para credenciales incorrectas.
+- Respuesta HTTP 401 tanto para usuarios inexistentes como para contraseñas erróneas.
 
-## 3. Catálogo de Endpoints
+### 3.4. Seguridad de sesiones
+- Generación de identificador único `jti` mediante UUIDv4.
+- Uso de JWT para autenticación.
+- Control de versiones mediante `token_version`.
+- Revocación de sesiones anteriores al cambiar la contraseña.
 
-### Autenticación y Gestión de Sesión
+### 3.5. Restablecimiento seguro de contraseñas
+- Generación de tokens con `secrets.token_urlsafe(32)`.
+- Almacenamiento únicamente del hash SHA-256.
+- Expiración de 15 minutos.
+- Uso único del token.
+- Invalidación de solicitudes anteriores.
 
-| Método | Endpoint | Descripción | Control de Seguridad |
-|--------|----------|-------------|----------------------|
-| POST | /auth/register | Registro de usuario | Hash bcrypt + complejidad |
-| POST | /auth/login | Inicio de sesión (JWT) | Bloqueo progresivo + JTI |
-| POST | /auth/logout | Cierre de sesión | Revocación token_version + 1) |
-| POST | /auth/forgot-password | Solicitud de restablecimiento | Token de un solo uso, 15 min |
-| POST | /auth/reset-password | Confirmar nueva contraseña | Invalida token y sesiones previas |
+### 3.6. Control de acceso basado en roles (RBAC)
 
-### Gestión de Tareas
+| Rol | Permisos |
+|---|---|
+| Estudiante | Acceso restringido a sus propias tareas. |
+| Docente | Visualización de tareas según las reglas del rol. |
+| Administrador | Lectura, edición y gestión global. |
 
-| Método | Endpoint | Descripción | Acceso |
-|--------|----------|-------------|--------|
-| POST | /tasks | Crear tarea | Requiere JWT |
-| GET | /tasks | Listar tareas | RBAC |
-| GET | /tasks/{id} | Detalle de tarea | Anti-IDOR |
-| GET | /tasks/search?q= | Búsqueda por título | Prepared statements |
-| PUT | /tasks/{id} | Actualizar tarea | Anti-IDOR |
-| DELETE | /tasks/{id} | Eliminar tarea | Anti-IDOR |
-| GET | / | Frontend SPA | Público |
+### 3.7. Protección contra ataques comunes
+- **Anti-IDOR:** verificación de propiedad mediante `owner_id == session.user_id`.
+- **Anti-SQL Injection:** consultas parametrizadas (Prepared Statements).
+- **Cabeceras HTTP:** `X-Content-Type-Options`, `X-Frame-Options`, `X-XSS-Protection` y `Referrer-Policy`.
 
 ---
 
-## 4. Estructura del Proyecto
+## 🚀 4. Catálogo de Endpoints
+
+### 4.1. Autenticación y gestión de sesiones
+
+| Método | Endpoint | Descripción | Seguridad |
+|---|---|---|---|
+| POST | `/auth/register` | Registro de usuario | Bcrypt + complejidad |
+| POST | `/auth/login` | Inicio de sesión | JWT + bloqueo progresivo + JTI |
+| POST | `/auth/logout` | Cierre de sesión | Revocación mediante token_version |
+| POST | `/auth/forgot-password` | Solicitud de restablecimiento | Token seguro de un solo uso |
+| POST | `/auth/reset-password` | Cambio de contraseña | Validación e invalidación de sesiones |
+
+### 4.2. Gestión de tareas
+
+| Método | Endpoint | Descripción | Seguridad |
+|---|---|---|---|
+| POST | `/tasks` | Crear tarea | Requiere JWT |
+| GET | `/tasks` | Listar tareas | RBAC |
+| GET | `/tasks/{id}` | Consultar tarea | Anti-IDOR |
+| GET | `/tasks/search?q=` | Buscar tareas por título | Prepared Statements |
+| PUT | `/tasks/{id}` | Actualizar tarea | Anti-IDOR |
+| DELETE | `/tasks/{id}` | Eliminar tarea | Anti-IDOR |
+| GET | `/` | Acceso al frontend SPA | Público |
+
+---
+
+## 📁 5. Estructura del Proyecto
 
 ```text
-PRACTICA-4-INGENIERIA-DE-SOFTWARE-II/
+Proyecto-01-Plan-de-pruebas-ISTQ/
+│
 ├── src/
-│   └── main.py                 # API principal (FastAPI)
+│   └── main.py
+│
 ├── tests/
-│   └── test_security.py        # Suite de 19 pruebas automatizadas
+│   └── test_security.py
+│
 ├── apps/
-│   ├── app_vulnerable.py       # Versión intencionalmente vulnerable (SAST)
-│   └── app_segura.py           # Versión refactorizada
-├── docs/                       # Informes, capturas y diapositivas
-├── reportes/                   # Reportes HTML de pytest
-├── venv/                       # Entorno virtual
+│   ├── app_vulnerable.py
+│   └── app_segura.py
+│
+├── docs/
+│   ├── Plan_de_Pruebas_ISTQB_API_Tareas.docx
+│   ├── Presentacion_Plan_de_Pruebas.pptx
+│   ├── Coleccion_Postman.json
+│   └── evidencias/
+│
+├── reportes/
+│   ├── reporte_login.html
+│   └── otros_reportes.html
+│
+├── venv/
+│
 ├── requirements.txt
+│
 └── README.md
 ```
 
+**Descripción de los directorios:**
+
+- `src/`: implementación principal de la API con FastAPI.
+- `tests/`: pruebas automatizadas de seguridad mediante pytest.
+- `apps/`: comparación entre una implementación vulnerable y una versión segura.
+- `docs/`: documentación, plan de pruebas, presentación y colección Postman.
+- `reportes/`: reportes HTML generados durante la ejecución de las pruebas.
+- `requirements.txt`: dependencias necesarias para ejecutar el proyecto.
+
 ---
 
-## 5. Actividad 3 — Pruebas Unitarias (pytest)
+## 🧪 6. Pruebas Automatizadas con Pytest
 
-### Objetivo
-Diseñar e implementar una suite de pruebas unitarias y de seguridad sobre el módulo de autenticación y la API de tareas, incluyendo el **Problema Propuesto 01** (estructura de proyecto + pruebas del módulo login).
+### 6.1. Objetivo
 
-### Suite automatizada (19 pruebas)
+Verificar automáticamente el comportamiento funcional y de seguridad del módulo de autenticación y de la API de gestión de tareas.
 
-```bash
-python -m pytest tests/test_security.py -v
-```
+### 6.2. Suite de pruebas
+
+El proyecto cuenta con **19 pruebas automatizadas**.
 
 | Prueba | Objetivo |
-|--------|----------|
-| test_01 | Registro + login seguro + anti-enumeración |
-| test_02 | Validación de servidor y anti-mass assignment |
-| test_03 | Control de acceso anti-IDOR (403) |
-| test_04 | Prevención de inyección SQL |
-| test_05 | RBAC (docente y administrador) |
-| test_06 | Ciclo CRUD completo + 404 |
-| test_07 | Bloqueo progresivo por fuerza bruta (429) |
-| test_08 | Token de reset de un solo uso |
-| test_09 | Revocación de sesión al cambiar contraseña |
-| test_10 | Rechazo de token JWT expirado |
-| test_11test_19 | Validaciones de entrada, caracteres especiales, búsqueda segura, etc. |
+|---|---|
+| `test_01` | Registro, login seguro y anti-enumeración. |
+| `test_02` | Validación del servidor y anti-mass assignment. |
+| `test_03` | Control de acceso anti-IDOR (403). |
+| `test_04` | Prevención de inyección SQL. |
+| `test_05` | Control RBAC (docente y administrador). |
+| `test_06` | Ciclo CRUD completo y respuesta 404. |
+| `test_07` | Bloqueo progresivo ante fuerza bruta (429). |
+| `test_08` | Validación de token de restablecimiento de un solo uso. |
+| `test_09` | Revocación de sesión al cambiar contraseña. |
+| `test_10` | Rechazo de JWT expirado. |
+| `test_11` - `test_19` | Validaciones de entrada, caracteres especiales, búsqueda segura y casos negativos. |
 
-**Resultado:** 19 passed.
+### 6.3. Ejecución de pruebas
 
-### Ejecutar solo pruebas de login + generar reporte HTML
+```bash
+python -m pytest tests/test_security.py -v
+```
+
+**Resultado obtenido:**
+
+```text
+============================= test session starts ==============================
+collected 19 items
+
+...................                                                      [100%]
+
+============================= 19 passed ==============================
+```
+
+### 6.4. Generación de reporte HTML
+
+Para ejecutar las pruebas relacionadas con autenticación y generar un reporte:
 
 ```bash
 python -m pytest tests/test_security.py -k "test_01 or test_07 or test_08 or test_09 or test_10" -v --html=reportes/reporte_login.html --self-contained-html
 ```
 
----
-
-## 6. Actividad 4 — Pruebas de API con Postman
-
-### Objetivo
-Verificar las operaciones CRUD de la API y los escenarios de error mediante Postman, utilizando variables de entorno y tests automáticos.
-
-### Colección implementada
-- **Registrar Estudiante** → POST /auth/register
-- **Login** → POST /auth/login (guarda token)
-- **Crear / Listar / Consultar / Actualizar / Eliminar Tarea**
-- **Casos inválidos:** sin token (401/403), título vacío (422), ID inexistente (404)
-
-### Configuración recomendada
-- Environment: Entorno Local
-- Variable: baseUrl = http://127.0.0.1:8000
-- Header en solicitudes protegidas: Authorization: Bearer {{token}}
-
-### Orden de ejecución
-1. Registrar Estudiante  
-2. Login  
-3. Crear Tarea (guarda taskId)  
-4. Resto del CRUD  
-5. Casos inválidos  
+El reporte permite visualizar los resultados de las pruebas en formato HTML.
 
 ---
 
-## 7. Análisis Estático (SAST)
+## 📬 7. Pruebas de API con Postman
+
+### 7.1. Objetivo
+
+Validar las operaciones CRUD de la API y los escenarios de error mediante solicitudes HTTP, utilizando variables de entorno y validaciones de respuestas.
+
+### 7.2. Flujo de ejecución
+
+1. Registrar un estudiante mediante `POST /auth/register`.
+2. Iniciar sesión mediante `POST /auth/login`.
+3. Almacenar el `access_token` recibido.
+4. Crear una tarea mediante `POST /tasks`.
+5. Listar las tareas mediante `GET /tasks`.
+6. Consultar una tarea mediante `GET /tasks/{id}`.
+7. Actualizar una tarea mediante `PUT /tasks/{id}`.
+8. Eliminar una tarea mediante `DELETE /tasks/{id}`.
+9. Ejecutar casos negativos y validar respuestas de error.
+
+### 7.3. Configuración de Postman
+
+**Environment: Entorno Local**
+
+| Variable | Valor |
+|---|---|
+| `baseUrl` | `http://127.0.0.1:8000` |
+| `token` | JWT obtenido durante el login |
+| `taskId` | ID de la tarea creada |
+
+**Header para solicitudes protegidas:**
+
+```http
+Authorization: Bearer {{token}}
+```
+
+### 7.4. Casos negativos
+
+| Escenario | Respuesta esperada |
+|---|---|
+| Solicitud sin token | 401 / 403 |
+| Título vacío | 422 |
+| ID inexistente | 404 |
+| Acceso a tarea ajena | 403 |
+| Credenciales incorrectas | 401 |
+
+---
+
+## 🔍 8. Análisis Estático de Seguridad (SAST)
+
+### 8.1. Objetivo
+
+Identificar vulnerabilidades en el código fuente y comprobar las mejoras de seguridad realizadas mediante la comparación de dos implementaciones.
+
+### 8.2. Archivos evaluados
 
 | Archivo | Descripción |
-|---------|-------------|
-| apps/app_vulnerable.py | Versión con SQL Injection, IDOR y XSS intencionales |
-| apps/app_segura.py | Versión corregida (prepared statements, ownership, escape, bcrypt) |
+|---|---|
+| `apps/app_vulnerable.py` | Implementación con vulnerabilidades intencionales de SQL Injection, IDOR y XSS. |
+| `apps/app_segura.py` | Implementación corregida mediante consultas parametrizadas, verificación de propiedad, escape y bcrypt. |
+
+### 8.3. Instalación de herramientas
 
 ```bash
 pip install pylint bandit
+```
+
+### 8.4. Ejecución del análisis
+
+```bash
 bandit apps/app_vulnerable.py
 bandit apps/app_segura.py
 ```
 
-**Resultado en app_segura:** 0 vulnerabilidades de severidad alta/crítica.
+**Resultado obtenido:**
+
+En `app_segura.py` no se identificaron vulnerabilidades de severidad alta o crítica según el análisis realizado con Bandit.
 
 ---
 
-## 8. Plan de Pruebas basado en ISTQB (Tarea 5.1)
+## 📋 9. Plan de Pruebas basado en ISTQB Foundation Level
 
-Se elaboró un **Plan de Pruebas formal** alineado al estándar ISTQB Foundation Level, que documenta:
+Como parte de la Tarea 5.1, se desarrolla una propuesta formal de Plan de Pruebas basada en los fundamentos de ISTQB Foundation Level.
 
-- Alcance, objetivos y elementos a probar  
-- Características a probar y no a probar  
-- Estrategia, niveles y tipos de prueba  
-- Criterios de entrada, salida y suspensión  
-- Entorno, riesgos, cronograma y métricas  
-- Resumen de la suite pytest y de la colección Postman  
+El documento contempla:
 
-El documento se encuentra en:  
-docs/Plan_de_Pruebas_ISTQB_API_Tareas.docx
+- Alcance y objetivos de las pruebas.
+- Elementos y características a probar.
+- Características fuera del alcance.
+- Estrategia, niveles y tipos de prueba.
+- Criterios de entrada y salida.
+- Criterios de suspensión y reanudación.
+- Entorno de pruebas.
+- Identificación y análisis de riesgos.
+- Cronograma de ejecución.
+- Métricas de calidad.
+- Resumen de pruebas automatizadas con pytest.
+- Pruebas funcionales mediante Postman.
+- Evidencias y reportes de resultados.
+
+### 9.1. Documentación y evidencias
+
+Los entregables del proyecto se encuentran organizados en el directorio `docs/` y `reportes/`.
+
+| Archivo | Descripción |
+|---|---|
+| `Plan_de_Pruebas_ISTQB_API_Tareas.docx` | Documento formal del plan de pruebas. |
+| Presentación `.pptx` | Exposición del plan de pruebas. |
+| Colección `.json` | Solicitudes y pruebas de API en Postman. |
+| Capturas | Evidencias de ejecución. |
+| Reportes `.html` | Resultados de las pruebas automatizadas. |
 
 ---
 
-## 9. Instrucciones de Ejecución
+## ⚙️ 10. Instalación y Ejecución del Proyecto
+
+### 10.1. Requisitos previos
+
+- Python 3.10 o superior.
+- pip.
+- Git.
+- Postman (para pruebas de API).
+
+### 10.2. Clonar el repositorio
 
 ```bash
-# 1. Crear y activar entorno virtual
+git clone URL_DEL_REPOSITORIO
+```
+
+```bash
+cd Proyecto-01-Plan-de-pruebas-ISTQ
+```
+
+### 10.3. Crear entorno virtual
+
+```bash
 python -m venv venv
-
-# Windows:
-.\venv\Scripts\Activate.ps1
-
-# Linux / macOS:
-source venv/bin/activate
-
-# 2. Instalar dependencias
-pip install -r requirements.txt
-pip install pytest pytest-html
-
-# 3. Iniciar servidor local
-uvicorn src.main:app --reload --port 8000
-
-# 4. Ejecutar todas las pruebas automatizadas
-python -m pytest tests/test_security.py -v
-
-# 5. Ejecutar solo pruebas de login + reporte HTML
-python -m pytest tests/test_security.py -k "test_01 or test_07 or test_08 or test_09 or test_10" -v --html=reportes/reporte_login.html --self-contained-html
-
-# 6. Análisis SAST
-pip install pylint bandit
-bandit apps/app_vulnerable.py
-bandit apps/app_segura.py
 ```
 
-### Enlaces útiles
-- **Frontend Web:** http://127.0.0.1:8000  
-- **Swagger UI:** http://127.0.0.1:8000/docs  
-- **Demo en Render:** https://practica-4-ingenieria-de-software-ii.onrender.com  
+**Windows:**
+
+```bash
+venv\Scripts\activate
+```
+
+**Linux / Ubuntu:**
+
+```bash
+source venv/bin/activate
+```
+
+### 10.4. Instalar dependencias
+
+```bash
+pip install -r requirements.txt
+```
+
+### 10.5. Ejecutar la API
+
+```bash
+uvicorn src.main:app --reload
+```
+
+La API estará disponible en:
+
+- **API:** http://127.0.0.1:8000
+- **Documentación Swagger:** http://127.0.0.1:8000/docs
+- **Documentación ReDoc:** http://127.0.0.1:8000/redoc
+
+### 10.6. Ejecutar las pruebas
+
+```bash
+python -m pytest tests/test_security.py -v
+```
 
 ---
 
-## 10. Equipo
+## 🧰 11. Tecnologías y Herramientas
 
-- Ninancuro Huarayo, Diego Shaid  
-- Luicho Quispe, Jhoel Alex  
-- Mamani Palomino, Augusto Fernando  
-- Huaracallo Arenas, Lino Zeynt
-- Huaman Quispe, Jose Alfredo
+| Tecnología | Utilización |
+|---|---|
+| Python | Lenguaje de programación. |
+| FastAPI | Desarrollo de API REST. |
+| SQLite | Gestión de base de datos. |
+| JWT | Autenticación y gestión de sesiones. |
+| bcrypt | Protección de contraseñas. |
+| pytest | Pruebas automatizadas. |
+| Postman | Pruebas funcionales de API. |
+| Bandit | Análisis estático de seguridad (SAST). |
+| Pylint | Análisis de calidad del código. |
+| Mermaid | Diagramas de arquitectura y flujos. |
+| Git / GitHub | Control de versiones y gestión del proyecto. |
 
+---
+
+## 📊 12. Resultados del Proyecto
+
+El proyecto integra mecanismos de seguridad, pruebas automatizadas y documentación formal para evaluar la calidad de una API REST.
+
+**Resultados reportados:**
+
+- 19 pruebas automatizadas aprobadas.
+- Implementación de autenticación mediante JWT.
+- Protección de contraseñas con bcrypt.
+- Bloqueo progresivo ante intentos de fuerza bruta.
+- Restablecimiento seguro de contraseñas.
+- Revocación de sesiones mediante `token_version`.
+- Control de acceso basado en roles (RBAC).
+- Protección contra IDOR e inyección SQL.
+- Comparación de código vulnerable y código seguro mediante SAST.
+- Plan de pruebas documentado según los fundamentos de ISTQB Foundation Level.
+
+---
+
+## 👨‍💻 13. Información Académica
+
+**Universidad:** Universidad Nacional de San Antonio Abad del Cusco (UNSAAC).
+
+**Escuela Profesional:** Ingeniería Informática y de Sistemas.
+
+**Asignatura:** Ingeniería de Software II.
+
+**Proyecto:** API Segura de Gestión de Tareas.
+
+**Actividad:** Tarea 5.1 - Proyecto 01.
+
+---
+
+## 📄 Licencia
+
+Proyecto desarrollado con fines académicos como parte de la asignatura Ingeniería de Software II.
